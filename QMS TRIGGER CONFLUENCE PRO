@@ -1,0 +1,591 @@
+
+instrument {
+    name = "QMS TRIGGER CONFLUENCE PRO",
+    short_name = "QMS TRIGGER PRO",
+    icon = "indicators:ATR",
+    overlay = true
+}
+
+-- =====================================================
+-- 1. CONFIGURACOES
+-- =====================================================
+
+input_group {
+    "ESTRUTURA",
+
+    periodo = input(20, "Periodo de rompimento", input.integer, 5, 100, 1),
+    periodo_alvo = input(20, "Periodo dos alvos", input.integer, 5, 60, 1),
+    periodo_estrutura = input(30, "Periodo da estrutura", input.integer, 10, 100, 1)
+}
+
+input_group {
+    "MICROTENDENCIA E GRADIENTE",
+
+    periodo_curto = input(8, "Gradiente curto", input.integer, 3, 30, 1),
+    periodo_medio = input(30, "Gradiente medio", input.integer, 10, 80, 1),
+    periodo_micro = input(3, "Micro movimento", input.integer, 2, 10, 1)
+}
+
+input_group {
+    "FORCA DO GATILHO",
+
+    corpo_minimo = input(40, "Corpo minimo %", input.integer, 10, 90, 5),
+    fechamento_minimo = input(65, "Fechamento minimo %", input.integer, 50, 95, 5),
+    confianca_minima = input(60, "Pontuacao minima", input.integer, 40, 90, 5),
+    diferenca_minima = input(10, "Diferenca direcional", input.integer, 5, 40, 5)
+}
+
+input_group {
+    "PROTECAO E ALVOS",
+
+    limite_lateral = input(65, "Filtro lateral %", input.integer, 30, 90, 5),
+    rejeicao_bloqueio = input(0.45, "Rejeicao bloqueadora", input.double, 0.20, 0.80, 0.05),
+    max_candles_alvo = input(12, "Horizonte estimado", input.integer, 3, 30, 1)
+}
+
+input_group {
+    "VISUAL",
+
+    mostrar_estrutura = input(true, "Mostrar suporte e resistencia"),
+    mostrar_alvos = input(true, "Mostrar proximos alvos"),
+    mostrar_estado = input(true, "Mostrar estado do mercado"),
+    mostrar_gatilhos = input(true, "Mostrar setas de entrada")
+}
+
+input_group {
+    "CORES",
+
+    cor_call = input {
+        default = "#2196FF",
+        type = input.color
+    },
+
+    cor_put = input {
+        default = "#A020F0",
+        type = input.color
+    },
+
+    cor_resistencia = input {
+        default = "#2196FF",
+        type = input.color
+    },
+
+    cor_suporte = input {
+        default = "#A020F0",
+        type = input.color
+    },
+
+    cor_alvo = input {
+        default = "#FFD700",
+        type = input.color
+    }
+}
+
+-- =====================================================
+-- 2. ESTRUTURA DO ROMPIMENTO
+-- =====================================================
+
+resistencia = highest(high[1], periodo)
+suporte = lowest(low[1], periodo)
+
+alvo_superior = highest(high[1], periodo_alvo)
+alvo_inferior = lowest(low[1], periodo_alvo)
+
+amplitude_estrutura =
+    highest(high[1], periodo_estrutura) -
+    lowest(low[1], periodo_estrutura)
+
+rompimento_alta =
+    close > resistencia and
+    close[1] <= resistencia[1]
+
+rompimento_baixa =
+    close < suporte and
+    close[1] >= suporte[1]
+
+-- =====================================================
+-- 3. GRADIENTE LINEAR
+-- =====================================================
+
+gradiente_curto =
+    (close - close[periodo_curto]) / periodo_curto
+
+gradiente_medio =
+    (close - close[periodo_medio]) / periodo_medio
+
+micro_alta =
+    close > close[periodo_micro]
+
+micro_baixa =
+    close < close[periodo_micro]
+
+gradiente_subindo =
+    gradiente_curto > gradiente_curto[1]
+
+gradiente_caindo =
+    gradiente_curto < gradiente_curto[1]
+
+aceleracao_alta =
+    gradiente_curto > gradiente_curto[1] and
+    gradiente_curto[1] > gradiente_curto[2]
+
+aceleracao_baixa =
+    gradiente_curto < gradiente_curto[1] and
+    gradiente_curto[1] < gradiente_curto[2]
+
+tendencia_alta =
+    gradiente_curto > 0 and
+    gradiente_medio > 0
+
+tendencia_baixa =
+    gradiente_curto < 0 and
+    gradiente_medio < 0
+
+-- =====================================================
+-- 4. CANAL MICRO
+-- =====================================================
+
+canal_topo = highest(high, 8)
+canal_fundo = lowest(low, 8)
+
+canal_centro =
+    (canal_topo + canal_fundo) / 2
+
+-- =====================================================
+-- 5. FORCA DO CANDLE
+-- =====================================================
+
+amplitude_candle = high - low
+
+corpo = abs(close - open)
+
+corpo_percentual =
+    corpo / (amplitude_candle + 0.0000001) * 100
+
+posicao_fechamento =
+    (close - low) /
+    (amplitude_candle + 0.0000001) * 100
+
+candle_comprador =
+    close > open and
+    corpo_percentual >= corpo_minimo and
+    posicao_fechamento >= fechamento_minimo
+
+candle_vendedor =
+    close < open and
+    corpo_percentual >= corpo_minimo and
+    posicao_fechamento <= (100 - fechamento_minimo)
+
+-- =====================================================
+-- 6. REJEICAO
+-- =====================================================
+
+pavio_superior =
+    high - max(open, close)
+
+pavio_inferior =
+    min(open, close) - low
+
+rejeicao_call =
+    amplitude_candle > 0 and
+    pavio_superior / amplitude_candle >= rejeicao_bloqueio
+
+rejeicao_put =
+    amplitude_candle > 0 and
+    pavio_inferior / amplitude_candle >= rejeicao_bloqueio
+
+-- =====================================================
+-- 7. LATERALIZACAO
+-- =====================================================
+
+amplitude_anterior =
+    highest(high[1], 5) -
+    lowest(low[1], 5)
+
+movimento =
+    abs(close - close[5])
+
+mercado_lateral =
+    amplitude_anterior > 0 and
+    movimento <
+    amplitude_anterior * (limite_lateral / 100)
+
+-- =====================================================
+-- 8. VELOCIDADE DO MERCADO
+-- =====================================================
+
+range_1 = high[1] - low[1]
+range_2 = high[2] - low[2]
+range_3 = high[3] - low[3]
+range_4 = high[4] - low[4]
+range_5 = high[5] - low[5]
+
+media_range =
+    (range_1 + range_2 + range_3 +
+    range_4 + range_5) / 5
+
+-- =====================================================
+-- 9. PROGRESSAO
+-- =====================================================
+
+progressao_alta = 0
+progressao_baixa = 0
+
+if close > close[1] then
+    progressao_alta = progressao_alta + 10
+end
+
+if close[1] > close[2] then
+    progressao_alta = progressao_alta + 10
+end
+
+if close[2] > close[3] then
+    progressao_alta = progressao_alta + 10
+end
+
+if close < close[1] then
+    progressao_baixa = progressao_baixa + 10
+end
+
+if close[1] < close[2] then
+    progressao_baixa = progressao_baixa + 10
+end
+
+if close[2] < close[3] then
+    progressao_baixa = progressao_baixa + 10
+end
+
+-- =====================================================
+-- 10. PONTUACAO DIRECIONAL
+-- =====================================================
+
+pontuacao_alta = 0
+pontuacao_baixa = 0
+
+if tendencia_alta then
+    pontuacao_alta = pontuacao_alta + 20
+end
+
+if tendencia_baixa then
+    pontuacao_baixa = pontuacao_baixa + 20
+end
+
+if micro_alta then
+    pontuacao_alta = pontuacao_alta + 10
+end
+
+if micro_baixa then
+    pontuacao_baixa = pontuacao_baixa + 10
+end
+
+if gradiente_subindo and gradiente_curto > 0 then
+    pontuacao_alta = pontuacao_alta + 10
+end
+
+if gradiente_caindo and gradiente_curto < 0 then
+    pontuacao_baixa = pontuacao_baixa + 10
+end
+
+if aceleracao_alta then
+    pontuacao_alta = pontuacao_alta + 10
+end
+
+if aceleracao_baixa then
+    pontuacao_baixa = pontuacao_baixa + 10
+end
+
+if close > canal_centro then
+    pontuacao_alta = pontuacao_alta + 10
+end
+
+if close < canal_centro then
+    pontuacao_baixa = pontuacao_baixa + 10
+end
+
+pontuacao_alta =
+    pontuacao_alta + progressao_alta
+
+pontuacao_baixa =
+    pontuacao_baixa + progressao_baixa
+
+if candle_comprador then
+    pontuacao_alta = pontuacao_alta + 10
+end
+
+if candle_vendedor then
+    pontuacao_baixa = pontuacao_baixa + 10
+end
+
+if not mercado_lateral then
+    pontuacao_alta = pontuacao_alta + 10
+    pontuacao_baixa = pontuacao_baixa + 10
+end
+
+-- =====================================================
+-- 11. DIFERENCA DIRECIONAL
+-- =====================================================
+
+diferenca_alta =
+    pontuacao_alta - pontuacao_baixa
+
+diferenca_baixa =
+    pontuacao_baixa - pontuacao_alta
+
+contexto_call =
+    pontuacao_alta >= confianca_minima and
+    diferenca_alta >= diferenca_minima
+
+contexto_put =
+    pontuacao_baixa >= confianca_minima and
+    diferenca_baixa >= diferenca_minima
+
+-- =====================================================
+-- 12. CAPACIDADE DE ALCANCAR O ALVO
+-- =====================================================
+
+distancia_alta =
+    alvo_superior - close
+
+distancia_baixa =
+    close - alvo_inferior
+
+-- Se o rompimento ja superou o alvo estrutural,
+-- utiliza uma projecao baseada na amplitude media.
+
+espaco_call =
+    distancia_alta > 0 and
+    distancia_alta >= media_range * 0.5
+
+espaco_put =
+    distancia_baixa > 0 and
+    distancia_baixa >= media_range * 0.5
+
+projecao_call =
+    close + media_range * max_candles_alvo
+
+projecao_put =
+    close - media_range * max_candles_alvo
+
+alvo_disponivel_call =
+    distancia_alta <= 0 or
+    espaco_call
+
+alvo_disponivel_put =
+    distancia_baixa <= 0 or
+    espaco_put
+
+-- =====================================================
+-- 13. DETECCAO DO RETESTE
+-- =====================================================
+
+nivel_reteste_call = resistencia[1]
+nivel_reteste_put = suporte[1]
+
+reteste_call =
+    close[1] > nivel_reteste_call and
+    low <= nivel_reteste_call and
+    close > nivel_reteste_call and
+    close > open
+
+reteste_put =
+    close[1] < nivel_reteste_put and
+    high >= nivel_reteste_put and
+    close < nivel_reteste_put and
+    close < open
+
+-- =====================================================
+-- 14. CONTINUIDADE DO MOVIMENTO
+-- =====================================================
+
+continuacao_call =
+    tendencia_alta and
+    micro_alta and
+    gradiente_subindo and
+    close > high[1] and
+    candle_comprador
+
+continuacao_put =
+    tendencia_baixa and
+    micro_baixa and
+    gradiente_caindo and
+    close < low[1] and
+    candle_vendedor
+
+-- =====================================================
+-- 15. VALIDACAO DOS ROMPIMENTOS
+-- =====================================================
+
+rompimento_validado_call =
+    rompimento_alta and
+    candle_comprador and
+    contexto_call
+
+rompimento_validado_put =
+    rompimento_baixa and
+    candle_vendedor and
+    contexto_put
+
+-- =====================================================
+-- 16. VALIDACAO DOS RETESTES
+-- =====================================================
+
+reteste_validado_call =
+    reteste_call and
+    candle_comprador and
+    pontuacao_alta >= confianca_minima
+
+reteste_validado_put =
+    reteste_put and
+    candle_vendedor and
+    pontuacao_baixa >= confianca_minima
+
+-- =====================================================
+-- 17. VALIDACAO DA CONTINUIDADE
+-- =====================================================
+
+continuidade_validada_call =
+    continuacao_call and
+    contexto_call
+
+continuidade_validada_put =
+    continuacao_put and
+    contexto_put
+
+-- =====================================================
+-- 18. GATILHO PRINCIPAL
+-- =====================================================
+
+condicao_call =
+    (
+        rompimento_validado_call or
+        reteste_validado_call or
+        continuidade_validada_call
+    ) and
+    not rejeicao_call and
+    not mercado_lateral and
+    alvo_disponivel_call
+
+condicao_put =
+    (
+        rompimento_validado_put or
+        reteste_validado_put or
+        continuidade_validada_put
+    ) and
+    not rejeicao_put and
+    not mercado_lateral and
+    alvo_disponivel_put
+
+-- =====================================================
+-- 19. GATILHO SEM REPETICAO
+-- =====================================================
+
+gatilho_call =
+    condicao_call and
+    not condicao_call[1]
+
+gatilho_put =
+    condicao_put and
+    not condicao_put[1]
+
+-- =====================================================
+-- 20. ESTADO DO MERCADO
+-- =====================================================
+
+estado_alta =
+    tendencia_alta and
+    not mercado_lateral
+
+estado_baixa =
+    tendencia_baixa and
+    not mercado_lateral
+
+estado_lateral =
+    mercado_lateral
+
+-- =====================================================
+-- 21. ESTRUTURA VISUAL
+-- =====================================================
+
+if mostrar_estrutura then
+
+    plot(
+        resistencia,
+        "RESISTENCIA",
+        cor_resistencia,
+        2
+    )
+
+    plot(
+        suporte,
+        "SUPORTE",
+        cor_suporte,
+        2
+    )
+
+end
+
+-- =====================================================
+-- 22. ALVOS
+-- =====================================================
+
+if mostrar_alvos then
+
+    plot(
+        alvo_superior,
+        "PROXIMO ALVO SUPERIOR",
+        cor_alvo,
+        1
+    )
+
+    plot(
+        alvo_inferior,
+        "PROXIMO ALVO INFERIOR",
+        cor_alvo,
+        1
+    )
+
+    plot(
+        projecao_call,
+        "PROJECAO CALL",
+        "#00C853",
+        1
+    )
+
+    plot(
+        projecao_put,
+        "PROJECAO PUT",
+        "#FF5252",
+        1
+    )
+
+end
+
+-- =====================================================
+-- 23. SETAS DO GATILHO
+-- =====================================================
+
+if mostrar_gatilhos then
+
+    plot_shape(
+        gatilho_call,
+        "QMS GATILHO CALL",
+        shape_style.triangleup,
+        shape_size.large,
+        cor_call,
+        shape_location.belowbar
+    )
+
+    plot_shape(
+        gatilho_put,
+        "QMS GATILHO PUT",
+        shape_style.triangledown,
+        shape_size.large,
+        cor_put,
+        shape_location.abovebar
+    )
+
+end
+
+-- =====================================================
+-- FIM DO QMS TRIGGER CONFLUENCE PRO
+-- =====================================================
